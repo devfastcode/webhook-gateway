@@ -11,6 +11,11 @@ export function createGateway({ secret, inbox, adminKey }) {
       if (req.headers.authorization !== `Bearer ${adminKey}`) return send(res, 401, { error: 'unauthorized' });
       return send(res, 200, { events: inbox.events });
     }
+    if (req.method === 'POST' && /^\/events\/[^/]+\/replay$/.test(req.url)) {
+      if (req.headers.authorization !== `Bearer ${adminKey}`) return send(res, 401, { error: 'unauthorized' });
+      try { await inbox.replay(decodeURIComponent(req.url.split('/')[2])); return send(res, 200, { status: 'pending' }); }
+      catch (error) { return send(res, 404, { error: error.message }); }
+    }
     if (req.method !== 'POST' || req.url !== '/webhooks') return send(res, 404, { error: 'not found' });
     const chunks = [];
     let size = 0;

@@ -15,7 +15,7 @@ export function verify(secret, timestamp, body, signature, { now = Date.now, tol
 }
 
 export class Inbox {
-  constructor(file) { this.file = file; this.events = []; this.chain = Promise.resolve(); }
+  constructor(file, { now = Date.now } = {}) { this.file = file; this.now = now; this.events = []; this.chain = Promise.resolve(); }
   async load() {
     try { this.events = JSON.parse(await readFile(this.file, 'utf8')); }
     catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -41,19 +41,29 @@ export class Inbox {
     return this.mutate(events => {
       const existing = events.find(event => event.id === id);
       if (existing) return { accepted: false, event: existing };
-      const event = { id, payload, status: 'pending', attempts: 0, receivedAt: new Date().toISOString(), error: null };
+      const event = { id, payload, status: 'pending', attempts: 0, nextAttemptAt: this.now(), receivedAt: new Date().toISOString(), error: null };
       events.push(event);
       return { accepted: true, event };
     });
   }
-  pending() { return this.events.filter(event => event.status === 'pending'); }
+  pending() { return this.events.filter(event => event.status === 'pending' && (event.nextAttemptAt ?? 0) <= this.now()); }
   mark(id, status, error = null) {
+    const now = this.now;
     return this.mutate(events => {
       const event = events.find(item => item.id === id);
       if (!event) throw new Error('event not found');
       event.status = status;
       event.attempts++;
       event.error = error;
+      event.nextAttemptAt = status === 'pending' ? now() + 1000 * 2 ** (event.attempts - 1) : null;
+    });
+  }
+  replay(id) {
+    const now = this.now;
+    return this.mutate(events => {
+      const event = events.find(item => item.id === id && item.status === 'dead');
+      if (!event) throw new Error('dead event not found');
+      event.status = 'pending'; event.attempts = 0; event.error = null; event.nextAttemptAt = now();
     });
   }
 }

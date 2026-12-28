@@ -32,3 +32,21 @@ test('deduplicates signed events and delivers once', async () => {
     assert.equal((await new Inbox(join(dir, 'events.json')).load()).events[0].status, 'delivered');
   } finally { server.close(); await rm(dir, { recursive: true, force: true }); }
 });
+
+test('backs off failed deliveries and supports replay', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'webhook-gateway-'));
+  let time = 0;
+  try {
+    const inbox = await new Inbox(join(dir, 'events.json'), { now: () => time }).load();
+    await inbox.ingest('evt-2', { action: 'order.paid' });
+    const fail = async () => ({ ok: false, status: 503 });
+    assert.equal(await deliverPending(inbox, 'https://receiver.example', { fetchImpl: fail, maxAttempts: 2 }), 0);
+    assert.equal(inbox.pending().length, 0);
+    time = 1000;
+    await deliverPending(inbox, 'https://receiver.example', { fetchImpl: fail, maxAttempts: 2 });
+    assert.equal(inbox.events[0].status, 'dead');
+    await inbox.replay('evt-2');
+    assert.equal(inbox.pending().length, 1);
+    assert.equal(await deliverPending(inbox, 'https://receiver.example', { fetchImpl: async () => ({ ok: true }) }), 1);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
